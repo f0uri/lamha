@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Glance</string>
+    <string name="wordmark">Lamha</string>
+    <string name="feed_for_you">For you</string>
+    <string name="cat_anime">Anime</string>
+    <string name="cat_donghua">Donghua</string>
+    <string name="cat_memes">Memes</string>
+    <string name="cat_dance">Dance</string>
+    <string name="cat_film">Film</string>
+    <string name="cat_food">Food</string>
+    <string name="cat_games">Games</string>
+    <string name="error_title">Could not load</string>
+    <string name="error_retry">Retry</string>
+    <string name="empty_title">Nothing here yet</string>
+    <string name="cd_like">Like</string>
+    <string name="cd_share">Share</string>
+    <string name="cd_save">Save</string>
+    <string name="cd_download">Download</string>
+    <string name="saved_label">Saved</string>
+    <string name="download_done">Saved to Movies</string>
+    <string name="download_failed">Could not save</string>
+    <string name="notif_channel_downloads">Downloads</string>
+    <string name="notif_downloading">Saving video</string>
+    <string name="update_available">Update available</string>
+    <string name="update_action">Update</string>
+    <string name="share_via">Share via</string>
+</resources>
