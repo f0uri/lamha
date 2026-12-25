@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">لمحة</string>
+    <string name="wordmark">لمحة</string>
+    <string name="feed_for_you">لك</string>
+    <string name="cat_anime">أنمي</string>
+    <string name="cat_donghua">أنيميشن صيني</string>
+    <string name="cat_memes">ميمز</string>
+    <string name="cat_dance">رقص</string>
+    <string name="cat_film">أفلام</string>
+    <string name="cat_food">طعام</string>
+    <string name="cat_games">ألعاب</string>
+    <string name="error_title">تعذر التحميل</string>
+    <string name="error_retry">إعادة المحاولة</string>
+    <string name="empty_title">لا يوجد شيء بعد</string>
+    <string name="cd_like">إعجاب</string>
+    <string name="cd_share">مشاركة</string>
+    <string name="cd_save">حفظ</string>
+    <string name="cd_download">تنزيل</string>
+    <string name="saved_label">تم الحفظ</string>
+    <string name="download_done">تم الحفظ في الأفلام</string>
+    <string name="download_failed">تعذر الحفظ</string>
+    <string name="notif_channel_downloads">التنزيلات</string>
+    <string name="notif_downloading">جارٍ حفظ الفيديو</string>
+    <string name="update_available">يتوفر تحديث</string>
+    <string name="update_action">تحديث</string>
+    <string name="share_via">مشاركة عبر</string>
+</resources>
