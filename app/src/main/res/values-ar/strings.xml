@@ -25,4 +25,5 @@
     <string name="update_available">يتوفر تحديث</string>
     <string name="update_action">تحديث</string>
     <string name="share_via">مشاركة عبر</string>
+    <string name="end_of_feed">لا مزيد من الفيديوهات</string>
 </resources>
