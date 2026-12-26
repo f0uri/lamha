@@ -13,6 +13,8 @@ import java.security.MessageDigest
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
+data class PlaySource(val urls: List<String>, val error: String?)
+
 class BiliApi(private val client: OkHttpClient) {
 
     companion object {
@@ -54,8 +56,27 @@ class BiliApi(private val client: OkHttpClient) {
 
     private val pace = Mutex()
     private var lastCall = 0L
+    private var cookie: String? = null
 
-    private suspend fun get(url: String): String = withContext(Dispatchers.IO) {
+    /**
+     * Bilibili applies risk control to requests that arrive without a device cookie: playurl starts
+     * answering with an error code and the app looks like it simply cannot play anything. One call
+     * to the finger print endpoint gives us buvid3/buvid4 for the life of the process.
+     */
+    private suspend fun ensureCookie() {
+        if (cookie != null) return
+        try {
+            val body = get("https://api.bilibili.com/x/frontend/finger/spi", withCookie = false)
+            val d = JSONObject(body).optJSONObject("data")
+            val b3 = d?.optString("b_3").orEmpty()
+            val b4 = d?.optString("b_4").orEmpty()
+            if (b3.isNotBlank()) cookie = "buvid3=$b3; buvid4=$b4"
+        } catch (_: Exception) {
+            // A missing cookie is not fatal, the request still goes out.
+        }
+    }
+
+    private suspend fun get(url: String, withCookie: Boolean = true): String = withContext(Dispatchers.IO) {
         pace.withLock {
             var last: Exception? = null
             for (attempt in 0..2) {
@@ -63,13 +84,13 @@ class BiliApi(private val client: OkHttpClient) {
                 if (wait > 0) delay(wait)
                 lastCall = System.currentTimeMillis()
                 try {
-                    val req = Request.Builder()
+                    val builder = Request.Builder()
                         .url(url)
                         .header("User-Agent", UA)
                         .header("Referer", REFERER)
                         .header("Accept", "application/json")
-                        .build()
-                    client.newCall(req).execute().use { resp ->
+                    if (withCookie) cookie?.let { builder.header("Cookie", it) }
+                    client.newCall(builder.build()).execute().use { resp ->
                         val body = resp.body?.string().orEmpty()
                         if (!resp.isSuccessful || body.isEmpty()) throw IOException("HTTP ${resp.code}")
                         return@withLock body
@@ -84,6 +105,7 @@ class BiliApi(private val client: OkHttpClient) {
     }
 
     suspend fun forYou(page: Int): List<Reel> {
+        ensureCookie()
         val params = mapOf(
             "mobi_app" to "android",
             "platform" to "android",
@@ -105,13 +127,15 @@ class BiliApi(private val client: OkHttpClient) {
 
     suspend fun partition(feed: Feed, page: Int): List<Reel> {
         val rid = feed.rid ?: return emptyList()
+        ensureCookie()
         val body = get(
             "https://api.bilibili.com/x/web-interface/newlist?rid=$rid&ps=20&pn=$page&type=0"
         )
         return parseNewlist(body)
     }
 
-    suspend fun resolvePlay(reel: Reel): Reel {
+    suspend fun resolvePlay(reel: Reel): PlaySource {
+        ensureCookie()
         var cid = reel.cid
         if (cid == 0L) {
             val pl = get("https://api.bilibili.com/x/player/pagelist?bvid=${reel.bvid}")
@@ -119,15 +143,32 @@ class BiliApi(private val client: OkHttpClient) {
             if (arr != null && arr.length() > 0) {
                 cid = arr.optJSONObject(0)?.optLong("cid") ?: 0L
             }
+            if (cid == 0L) return PlaySource(emptyList(), "no cid for ${reel.bvid}")
         }
-        if (cid == 0L) return reel
         val body = get(
             "https://api.bilibili.com/x/player/playurl?bvid=${reel.bvid}&cid=$cid" +
                 "&fnval=1&fnver=0&fourk=1&platform=html5&high_quality=1"
         )
-        val durl = JSONObject(body).optJSONObject("data")?.optJSONArray("durl")
-        val url = if (durl != null && durl.length() > 0) durl.optJSONObject(0)?.optString("url") else null
-        return reel.copy(cid = cid, playUrl = url?.takeIf { it.isNotBlank() })
+        val root = JSONObject(body)
+        val code = root.optInt("code")
+        if (code != 0) {
+            return PlaySource(emptyList(), "playurl $code ${root.optString("message")}".trim())
+        }
+        val data = root.optJSONObject("data")
+        val durl = data?.optJSONArray("durl")
+        if (durl == null || durl.length() == 0) return PlaySource(emptyList(), "playurl returned no durl")
+        val first = durl.optJSONObject(0)
+        val urls = ArrayList<String>(4)
+        first?.optString("url")?.takeIf { it.isNotBlank() }?.let { urls.add(https(it)) }
+        val backups = first?.optJSONArray("backup_url")
+        if (backups != null) {
+            for (i in 0 until backups.length()) {
+                val u = backups.optString(i)
+                if (u.isNotBlank()) urls.add(https(u))
+            }
+        }
+        if (urls.isEmpty()) return PlaySource(emptyList(), "playurl returned an empty url")
+        return PlaySource(urls, null)
     }
 
     private fun parseStory(body: String): List<Reel> {
