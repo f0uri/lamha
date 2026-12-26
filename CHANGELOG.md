@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Category feeds fixed. Two faults together left a category with a single reel: the newlist endpoint
+  ignored pn entirely (pages 2, 3 and 4 returned page 1 again), so a category could never hold more
+  than its first twenty videos, and the filter demanded height > width, which threw away most of what
+  was left. Categories now come from the region ranking, which is the whole category in one response,
+  and the frame filter accepts 3:4 or taller. Measured per category, usable reels went from 1-4 to
+  11-64 (anime 20, memes 19, dance 64, film 35, food 50, games 11).
+- The feed pages until it has ten reels or runs dry, and publishes each page as it arrives, so the
+  first reels show while the rest is still coming.
+- When a category really is exhausted, the last reel says so in grey instead of the list just ending.
 - Playback surface rebuilt. v48 gave playback one owner and started playing before the video surface
   existed: audio ran while the picture stayed frozen, and only a swipe away and back produced a
   picture, because that rebuilt the surface. There is now one PlayerView for the whole feed, a
