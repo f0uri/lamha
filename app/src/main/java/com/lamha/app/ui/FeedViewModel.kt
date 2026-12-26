@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.lamha.app.data.BiliApi
 import com.lamha.app.data.Feed
 import com.lamha.app.data.Reel
+import com.lamha.app.data.TikApi
 import kotlinx.coroutines.launch
 
 sealed interface LoadState {
@@ -21,6 +22,7 @@ sealed interface LoadState {
 class FeedViewModel(app: Application) : AndroidViewModel(app) {
 
     private val api = BiliApi(BiliApi.defaultClient())
+    private val tik = TikApi(BiliApi.defaultClient())
 
     var feed by mutableStateOf(Feed.FOR_YOU)
         private set
@@ -33,8 +35,15 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     var exhausted by mutableStateOf(false)
         private set
 
+    /** True when the Arabic source refused us: a third party being down, not a broken app. */
+    var sourceDown by mutableStateOf(false)
+        private set
+
     private var page = 0
     private var loading = false
+    private var tikTag = 0
+    private var tikCursor = 0L
+    private var tikPages = 0
 
     init {
         load(reset = true)
@@ -70,6 +79,10 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
             items = emptyList()
             state = LoadState.Loading
             exhausted = false
+            sourceDown = false
+            tikTag = 0
+            tikCursor = 0L
+            tikPages = 0
         }
         val target = feed
         viewModelScope.launch {
@@ -88,6 +101,29 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                         added += append(batch)
                     }
                     exhausted = dry >= 2
+                } else if (target == Feed.ARABIC) {
+                    // TikTok through tikwm: twelve per call, cursor paging, three pages per hashtag
+                    // before moving on so the feed is not one single tag for ever. This source never
+                    // runs out, so it is never marked exhausted.
+                    var added = 0
+                    var guard = 0
+                    while (added < 10 && guard < 4) {
+                        guard += 1
+                        val tag = TikApi.TAGS[tikTag % TikApi.TAGS.size]
+                        val page = tik.feed(tag, tikCursor)
+                        if (page.problem != null) {
+                            sourceDown = true
+                            break
+                        }
+                        added += append(page.reels)
+                        tikCursor = page.cursor
+                        tikPages += 1
+                        if (!page.hasMore || tikPages >= 3) {
+                            tikTag = (tikTag + 1) % TikApi.TAGS.size
+                            tikCursor = 0L
+                            tikPages = 0
+                        }
+                    }
                 } else {
                     // A region ranking is the whole category in one response: ask once, keep all of it.
                     page += 1
@@ -95,7 +131,11 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                     exhausted = true
                 }
                 if (target != feed) return@launch
-                state = if (items.isEmpty()) LoadState.Empty else LoadState.Ready
+                state = when {
+                    items.isNotEmpty() -> LoadState.Ready
+                    sourceDown -> LoadState.Failed("source")
+                    else -> LoadState.Empty
+                }
             } catch (e: Exception) {
                 if (target != feed) return@launch
                 state = if (items.isEmpty()) LoadState.Failed(e.message ?: "") else LoadState.Ready
