@@ -252,7 +252,12 @@ fun FeedScreen(vm: FeedViewModel = viewModel()) {
                 ReelPage(
                     reel = reel,
                     showCover = !(active && firstFrame),
-                    note = if (active) failure ?: stallNote else null
+                    note = if (active) failure ?: stallNote else null,
+                    hint = if (active && vm.exhausted && index == vm.items.lastIndex) {
+                        stringResource(R.string.end_of_feed)
+                    } else {
+                        null
+                    }
                 )
             }
         }
@@ -331,7 +336,8 @@ private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
 private fun ReelPage(
     reel: Reel,
     showCover: Boolean,
-    note: String?
+    note: String?,
+    hint: String?
 ) {
     val context = LocalContext.current
     var saved by remember(reel.bvid) { mutableStateOf(Downloads.saved[reel.bvid] == true) }
@@ -411,6 +417,16 @@ private fun ReelPage(
                     color = Color(0xFFFF6B6B),
                     fontSize = 10.sp,
                     maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            hint?.let { message ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = message,
+                    color = TextTertiary,
+                    fontSize = 10.sp,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
