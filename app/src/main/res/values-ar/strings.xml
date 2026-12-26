@@ -26,4 +26,6 @@
     <string name="update_action">تحديث</string>
     <string name="share_via">مشاركة عبر</string>
     <string name="end_of_feed">لا مزيد من الفيديوهات</string>
+    <string name="feed_arabic">عربي</string>
+    <string name="source_down">المصدر العربي لا يستجيب الآن</string>
 </resources>
