@@ -12,6 +12,8 @@ data class Reel(
     val shareCount: Long = 0L,
     val portrait: Boolean = true,
     val playUrl: String? = null,
+    val playUrls: List<String> = emptyList(),
+    val playError: String? = null,
 )
 
 enum class Feed(val rid: Int?) {
