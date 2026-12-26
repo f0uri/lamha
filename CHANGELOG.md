@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Playback surface rebuilt. v48 gave playback one owner and started playing before the video surface
+  existed: audio ran while the picture stayed frozen, and only a swipe away and back produced a
+  picture, because that rebuilt the surface. There is now one PlayerView for the whole feed, a
+  TextureView mounted at startup and never swapped, so the surface is created and bound before any
+  media item is set. Pages own no player and no surface; they draw the cover until the player reports
+  its first rendered frame.
+- The stall line also reports a picture that never arrives while the audio plays, which is the failure
+  v48 could not name.
 - Playback fixed at the root: the player belonged to every page the pager composes, and the page
   next to the one on screen called player.pause() right after the current page started it. The
   player prepared, rendered frame 0 and never advanced - a still picture with no error, which is
