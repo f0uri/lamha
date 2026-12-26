@@ -26,4 +26,6 @@
     <string name="update_action">Update</string>
     <string name="share_via">Share via</string>
     <string name="end_of_feed">No more videos here</string>
+    <string name="feed_arabic">Arabic</string>
+    <string name="source_down">The Arabic source is not answering</string>
 </resources>
