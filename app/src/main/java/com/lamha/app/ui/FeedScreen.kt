@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,6 +50,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -90,7 +93,7 @@ private fun labelOf(feed: Feed): Int = when (feed) {
 private fun Modifier.tap(onClick: () -> Unit): Modifier {
     val view = LocalView.current
     val source = remember { MutableInteractionSource() }
-    return Modifier.clickable(interactionSource = source, indication = null) {
+    return this.clickable(interactionSource = source, indication = null) {
         Haptics.tap(view)
         Sound.click()
         onClick()
@@ -106,7 +109,7 @@ private fun buildPlayer(context: android.content.Context): ExoPlayer {
     return ExoPlayer.Builder(context)
         .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
         .build()
-        .apply { repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE }
+        .apply { repeatMode = Player.REPEAT_MODE_ONE }
 }
 
 @Composable
@@ -215,21 +218,41 @@ private fun ReelPage(
     reel: Reel,
     active: Boolean,
     player: ExoPlayer,
-    resolve: suspend (Reel) -> Reel?
+    resolve: suspend (Reel) -> Pair<Reel?, String?>
 ) {
     val context = LocalContext.current
     var resolved by remember(reel.bvid) { mutableStateOf(reel) }
+    var error by remember(reel.bvid) { mutableStateOf<String?>(null) }
+    var attempt by remember(reel.bvid) { mutableIntStateOf(0) }
     var saved by remember(reel.bvid) { mutableStateOf(Downloads.saved[reel.bvid] == true) }
     var liked by remember(reel.bvid) { mutableStateOf(false) }
 
     LaunchedEffect(reel.bvid) {
         if (reel.playUrl == null) {
-            resolve(reel)?.let { resolved = it }
+            val (ready, problem) = resolve(reel)
+            if (problem != null) error = problem
+            if (ready != null) resolved = ready
         }
     }
 
-    LaunchedEffect(active, resolved.playUrl) {
-        val url = resolved.playUrl
+    // If a mirror refuses the media, try the next one before giving up, and say why if all fail.
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onPlayerError(e: PlaybackException) {
+                val next = attempt + 1
+                if (next < resolved.playUrls.size) {
+                    attempt = next
+                } else {
+                    error = e.errorCodeName + (e.message?.let { ": " + it.take(90) } ?: "")
+                }
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+
+    LaunchedEffect(active, resolved.playUrls, attempt) {
+        val url = resolved.playUrls.getOrNull(attempt)
         if (active && url != null) {
             player.setMediaItem(MediaItem.fromUri(url))
             player.prepare()
@@ -265,7 +288,6 @@ private fun ReelPage(
             }
         }
 
-        // top scrim so the status bar stays readable on any frame
         Box(
             Modifier
                 .fillMaxWidth()
@@ -277,7 +299,6 @@ private fun ReelPage(
                 )
         )
 
-        // bottom scrim behind the caption and the rail
         Box(
             Modifier
                 .fillMaxWidth()
@@ -324,6 +345,16 @@ private fun ReelPage(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+            error?.let { message ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = message,
+                    color = Color(0xFFFF6B6B),
+                    fontSize = 10.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
         Column(
@@ -364,10 +395,12 @@ private fun ReelPage(
                 progress = Downloads.progress[reel.bvid],
                 onClick = {
                     if (Downloads.progress[reel.bvid] == null && !saved) {
-                        val url = resolved.playUrl
+                        val url = resolved.playUrls.firstOrNull()
                         if (url != null) {
                             Downloads.start(reel.bvid)
                             DownloadService.enqueue(context, url, reel.title, reel.bvid)
+                        } else {
+                            error = "no source to download"
                         }
                     }
                 }
