@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import com.lamha.app.ui.FeedScreen
 import com.lamha.app.ui.Ink
 import com.lamha.app.ui.LamhaTheme
+import com.lamha.app.ui.Playback
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -22,5 +23,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    // Sound stops the moment the app leaves the screen, and picks up again when it comes back.
+    override fun onStart() {
+        super.onStart()
+        Playback.resume()
+    }
+
+    override fun onStop() {
+        Playback.pause()
+        super.onStop()
     }
 }
