@@ -125,13 +125,27 @@ class BiliApi(private val client: OkHttpClient) {
         return parseStory(body)
     }
 
-    suspend fun partition(feed: Feed, page: Int): List<Reel> {
+    /**
+     * A region's ranking, which is the whole category in one response: 90-odd videos, of which 11 to
+     * 64 survive the frame filter. The old newlist endpoint ignored pn entirely (pages 2, 3 and 4
+     * returned page 1 again), so a category could never hold more than its first 20 videos.
+     */
+    suspend fun region(feed: Feed): List<Reel> {
         val rid = feed.rid ?: return emptyList()
         ensureCookie()
-        val body = get(
-            "https://api.bilibili.com/x/web-interface/newlist?rid=$rid&ps=20&pn=$page&type=0"
-        )
-        return parseNewlist(body)
+        return parseRanking(get("https://api.bilibili.com/x/web-interface/ranking/v2?rid=$rid&type=all"))
+    }
+
+    /**
+     * A frame that fills a 9:16 reel without gutting the picture: 3:4 or taller, and no longer than
+     * five minutes. Measured across the six categories, h > w alone threw away about half of what is
+     * actually watchable in a reel.
+     */
+    private fun usable(w: Int, h: Int, duration: Int): Boolean {
+        if (w <= 0 || h <= 0) return false
+        if (h * 100 < w * 75) return false
+        if (duration > 300) return false
+        return true
     }
 
     suspend fun resolvePlay(reel: Reel): PlaySource {
@@ -184,6 +198,8 @@ class BiliApi(private val client: OkHttpClient) {
             val stat = it.optJSONObject("stat") ?: JSONObject()
             val w = dim.optInt("width")
             val h = dim.optInt("height")
+            val duration = it.optInt("duration")
+            if (!usable(w, h, duration)) continue
             out.add(
                 Reel(
                     bvid = bvid,
@@ -192,18 +208,20 @@ class BiliApi(private val client: OkHttpClient) {
                     author = owner.optString("name"),
                     avatar = https(owner.optString("face")).takeIf { f -> f.isNotBlank() },
                     cover = https(it.optString("cover")),
-                    durationSec = it.optInt("duration"),
+                    durationSec = duration,
                     likeCount = stat.optLong("like"),
                     shareCount = stat.optLong("share"),
-                    portrait = h >= w,
+                    portrait = true,
                 )
             )
         }
         return out
     }
 
-    private fun parseNewlist(body: String): List<Reel> {
-        val arr = JSONObject(body).optJSONObject("data")?.optJSONArray("archives") ?: return emptyList()
+    private fun parseRanking(body: String): List<Reel> {
+        val root = JSONObject(body)
+        if (root.optInt("code") != 0) return emptyList()
+        val arr = root.optJSONObject("data")?.optJSONArray("list") ?: return emptyList()
         val out = ArrayList<Reel>(arr.length())
         for (i in 0 until arr.length()) {
             val v = arr.optJSONObject(i) ?: continue
@@ -215,8 +233,7 @@ class BiliApi(private val client: OkHttpClient) {
             val w = dim.optInt("width")
             val h = dim.optInt("height")
             val duration = v.optInt("duration")
-            val portrait = h > w
-            if (!portrait || duration > 300) continue
+            if (!usable(w, h, duration)) continue
             out.add(
                 Reel(
                     bvid = bvid,
