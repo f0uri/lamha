@@ -29,6 +29,10 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     var state by mutableStateOf<LoadState>(LoadState.Loading)
         private set
 
+    /** True once there is nothing left to fetch, so the last reel can say so instead of just ending. */
+    var exhausted by mutableStateOf(false)
+        private set
+
     private var page = 0
     private var loading = false
 
@@ -45,43 +49,53 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     fun retry() = load(reset = items.isEmpty())
 
     fun loadMore() {
-        if (loading) return
-        if (state is LoadState.Empty || state is LoadState.Failed) return
+        if (loading || exhausted) return
         load(reset = false)
+    }
+
+    private fun append(batch: List<Reel>): Int {
+        val fresh = batch.filter { r -> items.none { it.bvid == r.bvid } }
+        if (fresh.isEmpty()) return 0
+        items = items + fresh
+        state = LoadState.Ready
+        return fresh.size
     }
 
     fun load(reset: Boolean) {
         if (loading) return
+        if (!reset && exhausted) return
         loading = true
         if (reset) {
             page = 0
             items = emptyList()
             state = LoadState.Loading
+            exhausted = false
         }
         val target = feed
         viewModelScope.launch {
             try {
-                val collected = ArrayList<Reel>()
-                var attempts = 0
-                var dry = 0
-                while (collected.size < 5 && attempts < 6 && dry < 2) {
-                    page += 1
-                    attempts += 1
-                    val batch = if (target == Feed.FOR_YOU) api.forYou(page) else api.partition(target, page)
-                    if (batch.isEmpty()) dry += 1 else dry = 0
-                    for (r in batch) {
-                        if (target != Feed.FOR_YOU && !r.portrait) continue
-                        if (items.any { it.bvid == r.bvid } || collected.any { it.bvid == r.bvid }) continue
-                        collected.add(r)
+                if (target == Feed.FOR_YOU) {
+                    // The story feed hands out four videos per page, so filling the screen takes a few
+                    // pages. Each page is published as it arrives, so the first reels show immediately.
+                    var added = 0
+                    var dry = 0
+                    var guard = 0
+                    while (added < 10 && dry < 2 && guard < 10) {
+                        page += 1
+                        guard += 1
+                        val batch = api.forYou(page)
+                        if (batch.isEmpty()) dry += 1 else dry = 0
+                        added += append(batch)
                     }
+                    exhausted = dry >= 2
+                } else {
+                    // A region ranking is the whole category in one response: ask once, keep all of it.
+                    page += 1
+                    append(api.region(target))
+                    exhausted = true
                 }
                 if (target != feed) return@launch
-                if (collected.isEmpty()) {
-                    state = if (items.isEmpty()) LoadState.Empty else LoadState.Ready
-                } else {
-                    items = items + collected
-                    state = LoadState.Ready
-                }
+                state = if (items.isEmpty()) LoadState.Empty else LoadState.Ready
             } catch (e: Exception) {
                 if (target != feed) return@launch
                 state = if (items.isEmpty()) LoadState.Failed(e.message ?: "") else LoadState.Ready
