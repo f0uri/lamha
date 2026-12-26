@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +69,7 @@ import com.lamha.app.download.DownloadService
 import com.lamha.app.download.Downloads
 import com.lamha.app.util.Haptics
 import com.lamha.app.util.Sound
+import kotlinx.coroutines.delay
 
 /**
  * Chips that actually return vertical short video. 国创 (167) is left out on purpose:
@@ -112,19 +114,106 @@ private fun buildPlayer(context: android.content.Context): ExoPlayer {
         .apply { repeatMode = Player.REPEAT_MODE_ONE }
 }
 
+/** Plain words for what the player is doing, so a still picture always comes with a reason. */
+private fun playerState(p: Player): String {
+    val name = when (p.playbackState) {
+        Player.STATE_IDLE -> "idle"
+        Player.STATE_BUFFERING -> "buffering"
+        Player.STATE_READY -> "ready"
+        Player.STATE_ENDED -> "ended"
+        else -> "state " + p.playbackState
+    }
+    return "stopped: $name, playWhenReady=${p.playWhenReady}, " +
+        "position ${p.currentPosition} ms, buffered ${p.bufferedPosition} ms"
+}
+
 @Composable
 fun FeedScreen(vm: FeedViewModel = viewModel()) {
     val context = LocalContext.current
-    val player = remember { buildPlayer(context) }
-    DisposableEffect(Unit) { onDispose { player.release() } }
+    val player = remember { buildPlayer(context).also { Playback.player = it } }
+    DisposableEffect(Unit) {
+        onDispose {
+            Playback.player = null
+            player.release()
+        }
+    }
 
     val pagerState = rememberPagerState(pageCount = { vm.items.size })
+    val current = vm.items.getOrNull(pagerState.currentPage)
+    val liveReel = rememberUpdatedState(current)
+
+    var attempt by remember(current?.bvid) { mutableIntStateOf(0) }
+    var failure by remember(current?.bvid) { mutableStateOf<String?>(null) }
+    var ready by remember(current?.bvid) { mutableStateOf(false) }
+    var stallNote by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(vm.feed) {
         if (vm.items.isEmpty()) pagerState.scrollToPage(0)
     }
     LaunchedEffect(pagerState.currentPage, vm.items.size) {
         if (vm.items.isNotEmpty() && pagerState.currentPage >= vm.items.size - 2) vm.loadMore()
+    }
+
+    // Resolve the reel on screen first, then its neighbours, so a swipe never waits on the network.
+    LaunchedEffect(current?.bvid, vm.items.size) {
+        val at = pagerState.currentPage
+        for (i in intArrayOf(at, at + 1, at - 1)) {
+            val reel = vm.items.getOrNull(i) ?: continue
+            if (reel.playUrls.isEmpty()) vm.resolve(reel)
+        }
+    }
+
+    // One owner for the player. It used to belong to every page the pager composes, and the page
+    // next to the one on screen paused it right after the current page started it: prepared, frame 0
+    // rendered, feed frozen, no error. Playback is driven here, from the current page only.
+    DisposableEffect(player, current?.bvid) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                ready = state == Player.STATE_READY
+            }
+
+            override fun onPlayerError(e: PlaybackException) {
+                val urls = liveReel.value?.playUrls.orEmpty()
+                if (attempt + 1 < urls.size) {
+                    attempt += 1
+                } else {
+                    failure = e.errorCodeName + (e.message?.let { ": " + it.take(90) } ?: "")
+                }
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+
+    LaunchedEffect(player, current?.bvid, current?.playUrls, attempt) {
+        val url = current?.playUrls?.getOrNull(attempt)
+        if (url == null) {
+            player.pause()
+            player.clearMediaItems()
+        } else {
+            player.setMediaItem(MediaItem.fromUri(url))
+            player.prepare()
+            player.playWhenReady = true
+        }
+    }
+
+    // If frames stop advancing, say why. A still picture must never arrive as a mystery again.
+    LaunchedEffect(player, current?.bvid) {
+        var last = -1L
+        var still = 0
+        while (true) {
+            delay(600)
+            val pos = player.currentPosition
+            val wanted = liveReel.value?.playUrls?.isNotEmpty() == true
+            if (!wanted || (player.isPlaying && pos != last)) {
+                still = 0
+                stallNote = null
+            } else {
+                still += 1
+                if (still >= 4) stallNote = playerState(player)
+            }
+            last = pos
+        }
     }
 
     Box(Modifier.fillMaxSize().background(Ink)) {
@@ -138,11 +227,12 @@ fun FeedScreen(vm: FeedViewModel = viewModel()) {
                 key = { index -> vm.items.getOrNull(index)?.bvid ?: index }
             ) { index ->
                 val reel = vm.items.getOrNull(index) ?: return@HorizontalPager
+                val active = pagerState.currentPage == index
                 ReelPage(
                     reel = reel,
-                    active = pagerState.currentPage == index,
                     player = player,
-                    resolve = { vm.resolve(it) }
+                    showVideo = active && ready,
+                    note = if (active) failure ?: stallNote else null
                 )
             }
         }
@@ -213,54 +303,21 @@ private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
+/**
+ * One page of the feed. It never touches playback: the player belongs to [FeedScreen], and the
+ * surface is mounted only once the player reports READY, so the cover stays on screen while the
+ * reel is still loading and a still picture can only ever mean "not playing".
+ */
 @Composable
 private fun ReelPage(
     reel: Reel,
-    active: Boolean,
     player: ExoPlayer,
-    resolve: suspend (Reel) -> Pair<Reel?, String?>
+    showVideo: Boolean,
+    note: String?
 ) {
     val context = LocalContext.current
-    var resolved by remember(reel.bvid) { mutableStateOf(reel) }
-    var error by remember(reel.bvid) { mutableStateOf<String?>(null) }
-    var attempt by remember(reel.bvid) { mutableIntStateOf(0) }
     var saved by remember(reel.bvid) { mutableStateOf(Downloads.saved[reel.bvid] == true) }
     var liked by remember(reel.bvid) { mutableStateOf(false) }
-
-    LaunchedEffect(reel.bvid) {
-        if (reel.playUrl == null) {
-            val (ready, problem) = resolve(reel)
-            if (problem != null) error = problem
-            if (ready != null) resolved = ready
-        }
-    }
-
-    // If a mirror refuses the media, try the next one before giving up, and say why if all fail.
-    DisposableEffect(player) {
-        val listener = object : Player.Listener {
-            override fun onPlayerError(e: PlaybackException) {
-                val next = attempt + 1
-                if (next < resolved.playUrls.size) {
-                    attempt = next
-                } else {
-                    error = e.errorCodeName + (e.message?.let { ": " + it.take(90) } ?: "")
-                }
-            }
-        }
-        player.addListener(listener)
-        onDispose { player.removeListener(listener) }
-    }
-
-    LaunchedEffect(active, resolved.playUrls, attempt) {
-        val url = resolved.playUrls.getOrNull(attempt)
-        if (active && url != null) {
-            player.setMediaItem(MediaItem.fromUri(url))
-            player.prepare()
-            player.playWhenReady = true
-        } else if (!active) {
-            player.pause()
-        }
-    }
 
     Box(Modifier.fillMaxSize()) {
         AsyncImage(
@@ -270,7 +327,7 @@ private fun ReelPage(
             modifier = Modifier.fillMaxSize()
         )
 
-        if (active) {
+        if (showVideo) {
             var view: PlayerView? = null
             AndroidView(
                 factory = { ctx ->
@@ -345,7 +402,7 @@ private fun ReelPage(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            error?.let { message ->
+            note?.let { message ->
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = message,
@@ -395,12 +452,10 @@ private fun ReelPage(
                 progress = Downloads.progress[reel.bvid],
                 onClick = {
                     if (Downloads.progress[reel.bvid] == null && !saved) {
-                        val url = resolved.playUrls.firstOrNull()
+                        val url = reel.playUrls.firstOrNull()
                         if (url != null) {
                             Downloads.start(reel.bvid)
                             DownloadService.enqueue(context, url, reel.title, reel.bvid)
-                        } else {
-                            error = "no source to download"
                         }
                     }
                 }
