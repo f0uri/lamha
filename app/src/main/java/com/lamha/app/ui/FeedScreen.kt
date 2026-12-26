@@ -1,6 +1,7 @@
 package com.lamha.app.ui
 
 import android.content.Intent
+import android.view.LayoutInflater
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,7 +58,6 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.lamha.app.R
@@ -144,7 +144,7 @@ fun FeedScreen(vm: FeedViewModel = viewModel()) {
 
     var attempt by remember(current?.bvid) { mutableIntStateOf(0) }
     var failure by remember(current?.bvid) { mutableStateOf<String?>(null) }
-    var ready by remember(current?.bvid) { mutableStateOf(false) }
+    var firstFrame by remember(current?.bvid) { mutableStateOf(false) }
     var stallNote by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(vm.feed) {
@@ -163,13 +163,12 @@ fun FeedScreen(vm: FeedViewModel = viewModel()) {
         }
     }
 
-    // One owner for the player. It used to belong to every page the pager composes, and the page
-    // next to the one on screen paused it right after the current page started it: prepared, frame 0
-    // rendered, feed frozen, no error. Playback is driven here, from the current page only.
+    // One owner for the player, driven by the current page. Pages never touch playback: a page that
+    // paused the shared player is what froze the feed in v47.
     DisposableEffect(player, current?.bvid) {
         val listener = object : Player.Listener {
-            override fun onPlaybackStateChanged(state: Int) {
-                ready = state == Player.STATE_READY
+            override fun onRenderedFirstFrame() {
+                firstFrame = true
             }
 
             override fun onPlayerError(e: PlaybackException) {
@@ -197,7 +196,7 @@ fun FeedScreen(vm: FeedViewModel = viewModel()) {
         }
     }
 
-    // If frames stop advancing, say why. A still picture must never arrive as a mystery again.
+    // If the picture stops or never arrives, say why. A still frame must never be a mystery again.
     LaunchedEffect(player, current?.bvid) {
         var last = -1L
         var still = 0
@@ -205,12 +204,21 @@ fun FeedScreen(vm: FeedViewModel = viewModel()) {
             delay(600)
             val pos = player.currentPosition
             val wanted = liveReel.value?.playUrls?.isNotEmpty() == true
-            if (!wanted || (player.isPlaying && pos != last)) {
-                still = 0
-                stallNote = null
-            } else {
-                still += 1
-                if (still >= 4) stallNote = playerState(player)
+            when {
+                !wanted -> {
+                    still = 0
+                    stallNote = null
+                }
+                player.isPlaying && pos != last -> {
+                    still = 0
+                    stallNote =
+                        if (pos > 1500 && !firstFrame) "playing, no picture: first frame never rendered"
+                        else null
+                }
+                else -> {
+                    still += 1
+                    if (still >= 4) stallNote = playerState(player)
+                }
             }
             last = pos
         }
@@ -218,6 +226,19 @@ fun FeedScreen(vm: FeedViewModel = viewModel()) {
 
     Box(Modifier.fillMaxSize().background(Ink)) {
         WashBackground()
+
+        // The one video surface for the whole feed. It is mounted before any media item exists and
+        // never swapped, so the player always has a surface to render into. A TextureView draws in
+        // normal view order, which is why the pages and their controls sit above it.
+        AndroidView(
+            factory = { ctx ->
+                (LayoutInflater.from(ctx).inflate(R.layout.view_player, null) as PlayerView).apply {
+                    useController = false
+                    this.player = player
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
 
         if (vm.items.isNotEmpty()) {
             HorizontalPager(
@@ -230,8 +251,7 @@ fun FeedScreen(vm: FeedViewModel = viewModel()) {
                 val active = pagerState.currentPage == index
                 ReelPage(
                     reel = reel,
-                    player = player,
-                    showVideo = active && ready,
+                    showCover = !(active && firstFrame),
                     note = if (active) failure ?: stallNote else null
                 )
             }
@@ -304,15 +324,13 @@ private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 /**
- * One page of the feed. It never touches playback: the player belongs to [FeedScreen], and the
- * surface is mounted only once the player reports READY, so the cover stays on screen while the
- * reel is still loading and a still picture can only ever mean "not playing".
+ * One page of the feed: the cover while the reel loads, then the caption and the controls. It owns
+ * no player and no surface, so nothing here can start, stop or steal playback.
  */
 @Composable
 private fun ReelPage(
     reel: Reel,
-    player: ExoPlayer,
-    showVideo: Boolean,
+    showCover: Boolean,
     note: String?
 ) {
     val context = LocalContext.current
@@ -320,29 +338,13 @@ private fun ReelPage(
     var liked by remember(reel.bvid) { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize()) {
-        AsyncImage(
-            model = reel.cover,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
-
-        if (showVideo) {
-            var view: PlayerView? = null
-            AndroidView(
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        useController = false
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                        this.player = player
-                    }.also { view = it }
-                },
+        if (showCover) {
+            AsyncImage(
+                model = reel.cover,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            DisposableEffect(Unit) {
-                onDispose { view?.player = null }
-            }
         }
 
         Box(
