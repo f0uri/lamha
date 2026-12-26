@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Arabic feed. A new chip, first in the row, fed by TikTok through tikwm: twelve videos per call,
+  cursor paging, three pages per hashtag before moving on, from a curated list of thirteen Arabic
+  hashtags in TikApi.TAGS. Items carry a direct MP4, a portrait cover, counts, author and music.
+- The Arabic source is a third party and can die. If it answers with a Cloudflare challenge instead of
+  JSON, the chip says "المصدر العربي لا يستجيب الآن" with a retry rather than showing an empty list,
+  and nothing about it can touch a Bilibili chip.
+- Share links now come from the item itself, so an Arabic reel shares its TikTok page instead of a
+  Bilibili URL built from its id.
+- HTTP: one connection pool and one dispatcher behind two clients with identical connect, read and
+  write timeouts. The resolver's client has a 60 second call ceiling; the player's has none, because a
+  media call stays open while a reel plays and a long clip on a slow link would otherwise be cut
+  mid-download. The player's data source already sent the Bilibili Referer and user agent; it now also
+  shares the resolver's pool and timeouts, and the media3 data source opt-in is declared at that site.
+  Staged for the next build.
+- Share sheet: the intent now carries the reel title in EXTRA_TITLE and the cover as a ClipData
+  thumbnail through the existing FileProvider, with FLAG_GRANT_READ_URI_PERMISSION, so a shared reel
+  is recognisable in the sheet. The cover is fetched off the main thread into cacheDir/shared and the
+  whole thing is best effort: if anything fails it shares the link alone, exactly as before.
+  Staged for the next build; not built or run yet.
 - Category feeds fixed. Two faults together left a category with a single reel: the newlist endpoint
   ignored pn entirely (pages 2, 3 and 4 returned page 1 again), so a category could never hold more
   than its first twenty videos, and the filter demanded height > width, which threw away most of what
