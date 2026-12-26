@@ -151,6 +151,7 @@ class DownloadService : Service() {
             .setSmallIcon(R.drawable.ic_download)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         if (progress > 0) builder.setProgress(100, progress, false)
         return builder.build()
     }
