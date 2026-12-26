@@ -1,5 +1,6 @@
 package com.lamha.app.ui
 
+import android.content.ClipData
 import android.content.Intent
 import android.view.LayoutInflater
 import androidx.compose.foundation.background
@@ -33,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,6 +56,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -68,8 +71,12 @@ import com.lamha.app.data.compactCount
 import com.lamha.app.download.DownloadService
 import com.lamha.app.download.Downloads
 import com.lamha.app.util.Haptics
+import com.lamha.app.util.Share
 import com.lamha.app.util.Sound
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Chips that actually return vertical short video. 国创 (167) is left out on purpose:
@@ -77,10 +84,11 @@ import kotlinx.coroutines.delay
  * would open an empty feed.
  */
 private val CHIPS = listOf(
-    Feed.FOR_YOU, Feed.ANIME, Feed.MEMES, Feed.DANCE, Feed.FILM, Feed.FOOD, Feed.GAMES
+    Feed.ARABIC, Feed.FOR_YOU, Feed.ANIME, Feed.MEMES, Feed.DANCE, Feed.FILM, Feed.FOOD, Feed.GAMES
 )
 
 private fun labelOf(feed: Feed): Int = when (feed) {
+    Feed.ARABIC -> R.string.feed_arabic
     Feed.FOR_YOU -> R.string.feed_for_you
     Feed.ANIME -> R.string.cat_anime
     Feed.DONGHUA -> R.string.cat_donghua
@@ -102,8 +110,9 @@ private fun Modifier.tap(onClick: () -> Unit): Modifier {
     }
 }
 
+@androidx.annotation.OptIn(UnstableApi::class)
 private fun buildPlayer(context: android.content.Context): ExoPlayer {
-    val ok = BiliApi.defaultClient()
+    val ok = BiliApi.mediaClient
     val httpFactory = OkHttpDataSource.Factory(ok).setDefaultRequestProperties(
         mapOf("Referer" to BiliApi.REFERER, "User-Agent" to BiliApi.UA)
     )
@@ -264,7 +273,8 @@ fun FeedScreen(vm: FeedViewModel = viewModel()) {
 
         when (val s = vm.state) {
             is LoadState.Loading -> if (vm.items.isEmpty()) LoadingState()
-            is LoadState.Failed -> if (vm.items.isEmpty()) ErrorState(onRetry = vm::retry)
+            is LoadState.Failed ->
+                if (vm.items.isEmpty()) ErrorState(down = vm.sourceDown, onRetry = vm::retry)
             is LoadState.Empty -> EmptyState()
             is LoadState.Ready -> {}
         }
@@ -340,6 +350,7 @@ private fun ReelPage(
     hint: String?
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var saved by remember(reel.bvid) { mutableStateOf(Downloads.saved[reel.bvid] == true) }
     var liked by remember(reel.bvid) { mutableStateOf(false) }
 
@@ -450,11 +461,25 @@ private fun ReelPage(
                 label = compactCount(reel.shareCount),
                 tint = TextPrimary,
                 onClick = {
-                    val send = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, "https://www.bilibili.com/video/${reel.bvid}")
+                    // The sheet can show a title and a thumbnail for shared text from Android 10, which
+                    // is what makes the item recognisable. The cover is fetched off the main thread and
+                    // a failure simply shares the link alone.
+                    scope.launch {
+                        val thumb = withContext(Dispatchers.IO) { Share.thumbnail(context, reel) }
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(
+                                Intent.EXTRA_TEXT,
+                                reel.webUrl.ifBlank { "https://www.bilibili.com/video/${reel.bvid}" }
+                            )
+                            putExtra(Intent.EXTRA_TITLE, reel.title)
+                            if (thumb != null) {
+                                clipData = ClipData.newRawUri(reel.title, thumb)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                        }
+                        context.startActivity(Intent.createChooser(send, null))
                     }
-                    context.startActivity(Intent.createChooser(send, null))
                 }
             )
             RailButton(
@@ -535,11 +560,11 @@ private fun LoadingState() {
 }
 
 @Composable
-private fun ErrorState(onRetry: () -> Unit) {
+private fun ErrorState(down: Boolean, onRetry: () -> Unit) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                text = stringResource(R.string.error_title),
+                text = stringResource(if (down) R.string.source_down else R.string.error_title),
                 color = TextSecondary,
                 fontSize = 12.sp
             )
