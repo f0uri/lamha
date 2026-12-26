@@ -5,6 +5,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -24,10 +26,30 @@ class BiliApi(private val client: OkHttpClient) {
             "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36"
         const val REFERER = "https://www.bilibili.com/"
 
-        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+        private val pool = ConnectionPool()
+        private val dispatcher = Dispatcher()
+
+        private fun base(): OkHttpClient.Builder = OkHttpClient.Builder()
+            .connectionPool(pool)
+            .dispatcher(dispatcher)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
-            .build()
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+
+        /** The resolver's client: bounded end to end, so a dead host cannot hold a call open. */
+        private val apiClient: OkHttpClient by lazy { base().callTimeout(60, TimeUnit.SECONDS).build() }
+
+        /**
+         * The player's client. Same pool, same dispatcher, same connect and read timeouts as the
+         * resolver, so a URL that resolved is a request the player can make. Deliberately no call
+         * timeout: the media call stays open while a reel plays and a reel can be tens of megabytes,
+         * so a total ceiling here would cut a slow download and look exactly like a CDN refusal.
+         * A dead connection still dies on the 20 second read timeout.
+         */
+        val mediaClient: OkHttpClient by lazy { base().build() }
+
+        fun defaultClient(): OkHttpClient = apiClient
 
         fun md5(input: String): String {
             val bytes = MessageDigest.getInstance("MD5").digest(input.toByteArray(Charsets.UTF_8))
