@@ -91,19 +91,21 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    suspend fun resolve(reel: Reel): Reel? {
-        if (reel.playUrl != null) return reel
+    suspend fun resolve(reel: Reel): Pair<Reel?, String?> {
+        if (reel.playUrl != null) return reel to null
         return try {
-            val r = api.resolvePlay(reel)
-            val idx = items.indexOfFirst { it.bvid == r.bvid }
-            if (idx >= 0) {
+            val source = api.resolvePlay(reel)
+            if (source.urls.isEmpty()) return null to (source.error ?: "no playable source")
+            val updated = reel.copy(playUrl = source.urls.first(), playUrls = source.urls)
+            val at = items.indexOfFirst { it.bvid == updated.bvid }
+            if (at >= 0) {
                 val copy = items.toMutableList()
-                copy[idx] = r
+                copy[at] = updated
                 items = copy
             }
-            r
+            updated to null
         } catch (e: Exception) {
-            null
+            null to (e.message ?: e.javaClass.simpleName)
         }
     }
 }
