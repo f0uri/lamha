@@ -14,9 +14,13 @@ data class Reel(
     val playUrl: String? = null,
     val playUrls: List<String> = emptyList(),
     val playError: String? = null,
+    /** The page a viewer should be sent to when this reel is shared. */
+    val webUrl: String = "",
 )
 
 enum class Feed(val rid: Int?) {
+    /** Arabic short video from TikTok through the tikwm backend. Not a Bilibili partition. */
+    ARABIC(null),
     FOR_YOU(null),
     ANIME(1),
     DONGHUA(167),
